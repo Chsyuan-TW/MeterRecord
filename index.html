@@ -26,13 +26,20 @@
         .pair-row .btn { margin-top: 0; white-space: nowrap; }
         .btn-row { align-items: stretch; }
         #noGpsAlert { padding: 0 0 10px; }
-        .meter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-bottom: 10px; }
+        .meter-grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 6px 10px; margin-bottom: 10px; }
         .mg-cell { background: var(--bg); border-radius: 8px; padding: 4px 10px; min-width: 0; line-height: 1.2; }
         .mg-cell strong { display: block; font-size: 13px; color: #444; margin-bottom: 1px; }
         .mg-cell span { font-size: 22px; font-weight: bold; }
         .mg-cell span#prevReading { font-size: 30px; }
         .mg-cell input { width: 100%; box-sizing: border-box; font-size: 30px; font-weight: bold; padding: 2px 8px; margin-bottom: 4px; border: 2px solid var(--primary); border-radius: 6px; }
         .neg { color: var(--danger); }
+        .rd-row { display: flex; gap: 6px; align-items: stretch; margin-bottom: 4px; }
+        .rd-row input { flex: 1; min-width: 0; margin-bottom: 0 !important; }
+        .rd-next { flex: none; width: 52px; border: none; border-radius: 6px; background: var(--primary); color: #fff; font-size: 20px; font-weight: bold; cursor: pointer; }
+        .rd-next:disabled { background: #c8ccd0; }
+        .job-bar { background: var(--bg); border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+        .job-bar button { padding: 8px 12px; border-radius: 6px; border: 1px solid #ccc; background: #fff; font-size: 14px; }
+        .done-mark { color: var(--success); font-weight: bold; }
         #routeMapBox { margin-top: 0; border-radius: 8px; overflow: hidden; border: 1px solid #ccc; display: none; }
         #routeMap { width: 100%; height: 300px; border: 0; display: block; }
         .btn-route { background: #6f42c1; text-decoration: none; display: flex; align-items: center; justify-content: center; }
@@ -66,6 +73,7 @@
 </div>
 
 <div id="listPage" class="page active">
+    <div class="job-bar" id="jobBar" style="display:none;"><span id="jobInfo"></span><button onclick="showImport()">匯入其他檔案</button></div>
     <div class="file-upload-banner" id="uploadBanner">
         <strong>1. 請匯入內勤產生的抄表工作檔（Excel）</strong>
         <input type="file" id="jsonInput" accept=".xlsx,.ods,.json" onchange="loadJsonData(event)">
@@ -86,7 +94,7 @@
         <div class="meter-grid">
             <div class="mg-cell"><strong>上期指針</strong><span id="prevReading">-</span></div>
             <div class="mg-cell"><strong>上期水量</strong><span id="prevUsage">-</span></div>
-            <div class="mg-cell"><strong>本期指針</strong><input id="noteInput" type="text" inputmode="numeric" autocomplete="off" placeholder="輸入" oninput="updateUsage()"></div>
+            <div class="mg-cell"><strong>本期指針</strong><div class="rd-row"><input id="noteInput" type="text" inputmode="numeric" autocomplete="off" placeholder="輸入" oninput="updateUsage()" onkeydown="if(event.key==='Enter'){event.preventDefault();quickNext()}"><button id="quickNextBtn" class="rd-next" onclick="quickNext()" title="下一戶">▶</button></div></div>
             <div class="mg-cell"><strong>本期水量</strong><span id="curUsage">-</span></div>
         </div>
 
@@ -129,8 +137,41 @@
     const GAS_URL = "https://script.google.com/macros/s/AKfycbwgsMOJSugK4RIRinXrUXUuB_CUGofKHt-5YaQ2kJFOprK1h0rdOsw614SRXMujKv9uHA/exec"; 
 
     let currentIndex = -1;
-    const readings = {};   // 各戶已輸入的本期指針（依列表位置）
-    const uploaded = {};   // 已上傳成功的戶
+    // ===== 資料保存在這支手機的瀏覽器（重新整理、關掉重開都還在） =====
+    const LS_JOB = 'meterJob_v1', LS_RD = 'meterRead_v1_';
+    let jobId = '', jobFile = '';
+    let readings = {};   // 各戶已輸入的本期指針（依水號）
+    let uploaded = {};   // 已上傳成功的戶（依水號）
+    const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch(e) { return null; } };
+    const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e) { return false; } };
+    const widOf = item => { const k = Object.keys(item || {})[0]; return k ? String(item[k]) : ''; };
+    let saveWarned = false;
+    function saveProgress() {
+        if(!jobId) return;
+        if(!lsSet(LS_RD + jobId, { readings, uploaded }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
+    }
+    function startJob(file, data) {
+        allData = data; jobFile = file; jobId = file + '|' + data.length;
+        const saved = lsGet(LS_RD + jobId) || {};
+        readings = saved.readings || {}; uploaded = saved.uploaded || {};
+        lsSet(LS_JOB, { file, data, at: Date.now() });
+        document.getElementById('uploadBanner').style.display = 'none';
+        updateJobBar();
+        renderList(allData);
+    }
+    function updateJobBar() {
+        const n = allData.filter(it => (readings[widOf(it)] || '') !== '').length;
+        document.getElementById('jobInfo').textContent = `${jobFile}　已輸入 ${n} / ${allData.length} 戶`;
+        document.getElementById('jobBar').style.display = 'flex';
+    }
+    function showImport() {
+        document.getElementById('uploadBanner').style.display = 'block';
+        document.getElementById('jsonInput').value = '';
+    }
+    function quickNext() {
+        updateUsage();
+        if(currentIndex < allData.length - 1) openDetail(allData[currentIndex + 1]);
+    }
 
     // 選填：若有 Google Maps Embed API 金鑰可填在這裡，路線畫面會更穩定；空白則用免金鑰的嵌入方式
     const MAPS_EMBED_KEY = "";
@@ -142,7 +183,8 @@
     function updateUsage() {
         const v = document.getElementById('noteInput').value.trim();
         const prev = pick(currentRecord, PREV_KEYS), el = document.getElementById('curUsage');
-        readings[currentIndex] = v;
+        readings[widOf(currentRecord)] = v;
+        saveProgress();
         if(v !== '' && isNum(v) && isNum(prev)) {
             const d = Math.round((parseFloat(v) - parseFloat(prev)) * 1000) / 1000;
             el.textContent = d;
@@ -256,8 +298,7 @@ async function parseXlsx(z){
                 allData = sheetToRecords(sheets);
             }
             if(!Array.isArray(allData) || !allData.length) throw new Error('沒有資料');
-            document.getElementById('uploadBanner').style.display = 'none';
-            renderList(allData);
+            startJob(file.name, allData);
         } catch (err) {
             alert("檔案格式錯誤！請確認是內勤工具匯出的抄表工作檔（Excel）。\n" + (err.message || ''));
         }
@@ -272,7 +313,7 @@ async function parseXlsx(z){
     function stepRecord(d) {
         const i = currentIndex + d;
         if(i < 0 || i >= allData.length) return;
-        const dirty = !uploaded[currentIndex] && (document.getElementById('noteInput').value.trim() || photoBase64);
+        const dirty = !uploaded[widOf(currentRecord)] && (document.getElementById('noteInput').value.trim() || photoBase64);
         if(dirty && !confirm('本戶的本期指針或照片還沒上傳，確定要離開嗎？')) return;
         openDetail(allData[i]);
     }
@@ -290,7 +331,7 @@ async function parseXlsx(z){
     function renderList(dataArray) {
         const view = document.getElementById('listView');
         view.innerHTML = '';
-        const limit = Math.min(dataArray.length, 100);
+        const limit = dataArray.length;
         
         for(let i=0; i<limit; i++) {
             const item = dataArray[i];
@@ -301,7 +342,8 @@ async function parseXlsx(z){
             const titleStr = keys.length > 0 ? `<strong>${item[keys[0]]}</strong>` : '未知';
             
             const sub = [item['路順'] !== undefined && item['路順'] !== '' ? '路順 ' + item['路順'] : '', item['用戶名稱'] || '', item['地址'] || ''].filter(Boolean).join('　');
-            div.innerHTML = `${titleStr}<br><small style="color:#666;">${sub || '點擊查看詳細與回報'}</small>`;
+            const rv = readings[widOf(item)];
+            div.innerHTML = `${titleStr}${rv ? `　<span class="done-mark">✔ ${String(rv).replace(/[<>&]/g, '')}</span>` : ''}<br><small style="color:#666;">${sub || '點擊查看詳細與回報'}</small>`;
             div.onclick = () => openDetail(item);
             view.appendChild(div);
         }
@@ -371,7 +413,8 @@ async function parseXlsx(z){
         }
 
         // 清空輸入
-        document.getElementById('noteInput').value = readings[currentIndex] || '';
+        document.getElementById('noteInput').value = readings[widOf(item)] || '';
+        document.getElementById('quickNextBtn').disabled = currentIndex >= allData.length - 1;
         const pv = pick(item, PREV_KEYS), pu = pick(item, USE_KEYS);
         document.getElementById('prevReading').textContent = pv === '' ? '-' : pv;
         document.getElementById('prevUsage').textContent = pu === '' ? '-' : pu;
@@ -451,7 +494,8 @@ async function parseXlsx(z){
             });
             const result = await response.json();
             if(result.status === 'success') {
-                uploaded[currentIndex] = true;
+                uploaded[widOf(currentRecord)] = true;
+                saveProgress();
                 alert('回報成功！');
                 switchPage('listPage');
             } else {
@@ -466,10 +510,17 @@ async function parseXlsx(z){
         }
     }
 
+    // 開啟網頁時自動載入上次的工作檔與進度
+    (function restoreLastJob() {
+        const j = lsGet(LS_JOB);
+        if(j && Array.isArray(j.data) && j.data.length) startJob(j.file, j.data);
+    })();
+
     function switchPage(pageId) {
         document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
         document.getElementById(pageId).classList.add('active');
         document.querySelector('.header').style.display = pageId === 'detailPage' ? 'none' : '';
+        if(pageId === 'listPage' && jobId) { updateJobBar(); handleSearch(); }
         window.scrollTo(0,0);
     }
 </script>
