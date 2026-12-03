@@ -135,7 +135,7 @@
     let currentLng = "";
 
     // 🔴 這裡請貼上部署後取得的 Google Apps Script (Web App) 網址
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbwgsMOJSugK4RIRinXrUXUuB_CUGofKHt-5YaQ2kJFOprK1h0rdOsw614SRXMujKv9uHA/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbw--XcoOUzVu-TuIM6IzX86sSYjNEjVrf2MkSIMTs6tQ0gUFF7RMGY3cXGSLHyf1YYw8Q/exec"; 
 
     let currentIndex = -1;
     // ===== 資料保存在這支手機的瀏覽器（重新整理、關掉重開都還在） =====
@@ -480,6 +480,17 @@ async function parseXlsx(z){
             return;
         }
         
+        // 還沒按「獲取現在經緯度」就自動抓一次定位（最多等 10 秒，抓不到照樣上傳）
+        if(!currentLat && "geolocation" in navigator) {
+            document.getElementById('uploadStatus').textContent = '定位中…';
+            await new Promise(res => navigator.geolocation.getCurrentPosition(pos => {
+                currentLat = pos.coords.latitude; currentLng = pos.coords.longitude;
+                document.getElementById('gpsStatus').innerText = `已定位: ${currentLat.toFixed(5)}, ${currentLng.toFixed(5)}`;
+                document.getElementById('gpsStatus').style.color = "var(--success)";
+                res();
+            }, () => res(), { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }));
+        }
+
         // 取出水號 (假設 JSON 第一個 Key 是水號)
         const keys = Object.keys(currentRecord);
         const waterId = currentRecord[keys[0]];
@@ -491,8 +502,7 @@ async function parseXlsx(z){
             usage: document.getElementById('curUsage').textContent === '-' ? '' : document.getElementById('curUsage').textContent,
             uploadLat: currentLat,
             uploadLng: currentLng,
-            photoBase64: photoBase64,
-            originalData: currentRecord // 附帶原始資料備查
+            photoBase64: photoBase64
         };
 
         const btn = document.querySelector('.btn-success'), st = document.getElementById('uploadStatus');
