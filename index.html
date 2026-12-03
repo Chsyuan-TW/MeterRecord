@@ -21,6 +21,11 @@
         .btn { display: block; width: 100%; padding: 15px; font-size: 18px; font-weight: bold; text-align: center; border: none; border-radius: 8px; margin-top: 10px; color: white; cursor: pointer; box-sizing: border-box; }
         .btn-primary { background: var(--primary); }
         .btn-success { background: var(--success); }
+        .pair-row { display: flex; gap: 10px; align-items: center; }
+        .pair-row > * { flex: 1; min-width: 0; }
+        .pair-row .btn { margin-top: 0; white-space: nowrap; }
+        .btn-row { align-items: stretch; }
+        #noGpsAlert { padding: 0 0 10px; }
         .meter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
         .mg-cell { background: var(--bg); border-radius: 8px; padding: 10px 12px; min-width: 0; }
         .mg-cell strong { display: block; font-size: 14px; color: #444; margin-bottom: 4px; }
@@ -77,12 +82,6 @@
         
         <div id="dynamicFields"></div>
 
-        <div id="nextInfo" class="next-info" style="display:none;"></div>
-        <div id="routeMapBox"><iframe id="routeMap" title="本戶到下一戶路線" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>
-        <a id="routeBtn" href="#" target="_blank" class="btn btn-route" style="display:none;">🧭 在 Google 地圖開啟此路線</a>
-        
-        <hr style="margin: 20px 0; border: 0; border-top: 2px solid #eee;">
-        
         <div class="meter-grid">
             <div class="mg-cell"><strong>上期指針</strong><span id="prevReading">-</span></div>
             <div class="mg-cell"><strong>上期水量</strong><span id="prevUsage">-</span></div>
@@ -90,22 +89,31 @@
             <div class="mg-cell"><strong>本期水量</strong><span id="curUsage">-</span></div>
         </div>
 
+        <div id="nextInfo" class="next-info" style="display:none;"></div>
+        <div id="routeMapBox"><iframe id="routeMap" title="本戶到下一戶路線" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>
+        <a id="routeBtn" href="#" target="_blank" class="btn btn-route" style="display:none;">🧭 在 Google 地圖開啟此路線</a>
+        
+        <hr style="margin: 20px 0; border: 0; border-top: 2px solid #eee;">
+        
         <div style="margin-bottom: 15px;">
             <strong>📸 現場拍照 (直接喚醒相機)</strong>
             <input type="file" accept="image/*" capture="environment" id="cameraInput" onchange="previewImage(event)">
             <img id="preview" src="#" alt="預覽圖" />
         </div>
 
-        <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none; margin-bottom: 15px;">📍 開啟 Google 地圖導航</a>
-        <div id="noGpsAlert">⚠️ 本戶無定位 GPS 資料</div>
-
         <div style="margin-bottom: 15px;">
-            <strong>📡 目前定位打卡</strong>
-            <button onclick="getGPS()" class="btn" style="background:#17a2b8;">獲取現在經緯度</button>
+            <div class="pair-row">
+                <strong>📡 目前定位打卡</strong>
+                <button onclick="getGPS()" class="btn" style="background:#17a2b8;">獲取現在經緯度</button>
+            </div>
             <div id="gpsStatus">尚未獲取定位</div>
         </div>
 
-        <button onclick="submitToGAS()" class="btn btn-success">☁️ 上傳至雲端</button>
+        <div id="noGpsAlert">⚠️ 本戶無定位 GPS 資料</div>
+        <div class="pair-row btn-row">
+            <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none;">📍 導航到本戶</a>
+            <button onclick="submitToGAS()" class="btn btn-success">☁️ 上傳至雲端</button>
+        </div>
     </div>
 </div>
 
@@ -141,9 +149,20 @@
         } else { el.textContent = '-'; el.className = ''; }
     }
 
-    function routeEmbedUrl(o, d) {
-        if(MAPS_EMBED_KEY) return `https://www.google.com/maps/embed/v1/directions?key=${encodeURIComponent(MAPS_EMBED_KEY)}&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&mode=driving`;
-        return `https://maps.google.com/maps?saddr=${encodeURIComponent(o)}&daddr=${encodeURIComponent(d)}&output=embed`;
+    // 依兩戶距離決定地圖縮放（距離越近放越大）
+    function routeView(a, b) {
+        const la1 = parseFloat(a['緯度']), ln1 = parseFloat(a['經度']), la2 = parseFloat(b['緯度']), ln2 = parseFloat(b['經度']);
+        if(![la1, ln1, la2, ln2].every(v => isFinite(v) && v !== 0)) return null;
+        const r = Math.PI / 180, dy = (la2 - la1) * 111320, dx = (ln2 - ln1) * 111320 * Math.cos(la1 * r);
+        const dist = Math.max(Math.hypot(dx, dy), 30);
+        const mpp = dist * 1.8 / 300;   // 地圖約 300 像素高，兩戶之間留邊
+        const z = Math.max(12, Math.min(19, Math.floor(Math.log2(156543.03 * Math.cos(la1 * r) / mpp))));
+        return { c: `${((la1 + la2) / 2).toFixed(6)},${((ln1 + ln2) / 2).toFixed(6)}`, z };
+    }
+
+    function routeEmbedUrl(o, d, v) {
+        if(MAPS_EMBED_KEY) return `https://www.google.com/maps/embed/v1/directions?key=${encodeURIComponent(MAPS_EMBED_KEY)}&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&mode=driving${v ? `&center=${v.c}&zoom=${v.z}` : ''}`;
+        return `https://maps.google.com/maps?saddr=${encodeURIComponent(o)}&daddr=${encodeURIComponent(d)}${v ? `&ll=${v.c}&z=${v.z}` : ''}&output=embed`;
     }
 
     // ===== 讀取 Excel（.xlsx / .ods）抄表工作檔；舊的 JSON 檔也仍可匯入 =====
@@ -340,7 +359,7 @@ async function parseXlsx(z){
                 routeBtn.style.display = 'flex';
             } else routeBtn.style.display = 'none';
             if(o && d) {
-                document.getElementById('routeMap').src = routeEmbedUrl(o, d);
+                document.getElementById('routeMap').src = routeEmbedUrl(o, d, routeView(item, next));
                 document.getElementById('routeMapBox').style.display = 'block';
             } else document.getElementById('routeMapBox').style.display = 'none';
         } else {
@@ -449,6 +468,7 @@ async function parseXlsx(z){
     function switchPage(pageId) {
         document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
         document.getElementById(pageId).classList.add('active');
+        document.querySelector('.header').style.display = pageId === 'detailPage' ? 'none' : '';
         window.scrollTo(0,0);
     }
 </script>
