@@ -123,6 +123,7 @@
             <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none;">📍 導航到本戶</a>
             <button onclick="submitToGAS()" class="btn btn-success">☁️ 上傳至雲端</button>
         </div>
+        <div id="uploadStatus" style="margin-top:8px; font-size:15px; font-weight:bold; min-height:20px; overflow-wrap:anywhere;"></div>
     </div>
 </div>
 
@@ -420,6 +421,7 @@ async function parseXlsx(z){
         document.getElementById('prevUsage').textContent = pu === '' ? '-' : pu;
         updateUsage();
         document.getElementById('cameraInput').value = '';
+        document.getElementById('uploadStatus').textContent = '';
         document.getElementById('preview').style.display = 'none';
         photoBase64 = "";
         currentLat = "";
@@ -433,14 +435,26 @@ async function parseXlsx(z){
     function previewImage(event) {
         const file = event.target.files[0];
         if(!file) return;
-        const reader = new FileReader();
-        reader.onload = function(e) {
+        // 手機照片動輒數 MB，先縮成長邊 1600 像素的 JPEG 再上傳，避免傳很久沒反應
+        const url = URL.createObjectURL(file), im = new Image();
+        im.onload = function() {
+            const max = 1600, k = Math.min(1, max / Math.max(im.width, im.height));
+            const c = document.createElement('canvas');
+            c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+            c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+            photoBase64 = c.toDataURL('image/jpeg', 0.75);
+            URL.revokeObjectURL(url);
             const img = document.getElementById('preview');
-            img.src = e.target.result;
+            img.src = photoBase64;
             img.style.display = 'block';
-            photoBase64 = e.target.result; 
         };
-        reader.readAsDataURL(file);
+        im.onerror = function() {
+            URL.revokeObjectURL(url);
+            const reader = new FileReader();
+            reader.onload = e => { photoBase64 = e.target.result; const img = document.getElementById('preview'); img.src = photoBase64; img.style.display = 'block'; };
+            reader.readAsDataURL(file);
+        };
+        im.src = url;
     }
 
     function getGPS() {
@@ -481,30 +495,46 @@ async function parseXlsx(z){
             originalData: currentRecord // 附帶原始資料備查
         };
 
-        const btn = document.querySelector('.btn-success');
+        const btn = document.querySelector('.btn-success'), st = document.getElementById('uploadStatus');
+        const say = (msg, color) => { st.textContent = msg; st.style.color = color || '#333'; };
+        const body = JSON.stringify(payload);
         btn.innerText = "☁️ 傳送中...";
         btn.disabled = true;
+        say(`傳送中…（約 ${Math.max(1, Math.round(body.length / 1024))} KB）`, '#0056B3');
 
+        const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 60000);
         try {
             // 使用 text/plain 繞過 CORS preflight
             const response = await fetch(GAS_URL, {
                 method: "POST",
                 headers: { "Content-Type": "text/plain;charset=utf-8" },
-                body: JSON.stringify(payload)
+                body,
+                signal: ctrl.signal
             });
-            const result = await response.json();
-            if(result.status === 'success') {
+            const text = await response.text();
+            let result = null;
+            try { result = JSON.parse(text); } catch(e) {}
+            if(result && result.status === 'success') {
                 uploaded[widOf(currentRecord)] = true;
                 saveProgress();
+                say('✔ 回報成功', 'var(--success)');
                 alert('回報成功！');
                 switchPage('listPage');
+            } else if(result) {
+                say('✖ 上傳失敗：' + (result.message || JSON.stringify(result)), 'var(--danger)');
+                alert('上傳失敗: ' + (result.message || ''));
             } else {
-                alert('上傳失敗: ' + result.message);
+                const plain = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+                say(`✖ 雲端沒有回傳正確資料（HTTP ${response.status}）：${plain || '空白回應'}`, 'var(--danger)');
+                alert('上傳失敗：雲端程式回傳錯誤，請看按鈕下方的訊息。');
             }
         } catch (error) {
             console.error(error);
-            alert("網路錯誤或 CORS 被阻擋，請確認 GAS 部署設定為『任何人』。");
+            if(error.name === 'AbortError') say('✖ 等了 60 秒雲端都沒回應，請確認網路後再試一次。', 'var(--danger)');
+            else say('✖ 連不到雲端：' + (error.message || error) + '（請確認網路，以及 GAS 部署的存取權為「所有人」）', 'var(--danger)');
+            alert("上傳失敗，請看按鈕下方的訊息。");
         } finally {
+            clearTimeout(timer);
             btn.innerText = "☁️ 上傳至雲端";
             btn.disabled = false;
         }
