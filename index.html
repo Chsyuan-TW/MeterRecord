@@ -154,6 +154,7 @@
     let readings = {};   // 各戶已輸入的本期指針（依水號）
     let uploaded = {};   // 已上傳成功的戶（依水號）：{ v: 上傳時的指針, t: 時間 }
     let gps = {};        // 有按「獲取現在經緯度」的戶：{ lat, lng }
+    let dirty = {};      // 已上傳後又重拍照片或重新定位的戶，下次上傳時更新雲端那一列
     let uploadingAll = false;
     const photoMem = {};
     // 照片存在手機的 IndexedDB（空間比 localStorage 大），上傳成功後刪除
@@ -181,12 +182,12 @@
     let saveWarned = false;
     function saveProgress() {
         if(!jobId) return;
-        if(!lsSet(LS_RD + jobId, { readings, uploaded, gps }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
+        if(!lsSet(LS_RD + jobId, { readings, uploaded, gps, dirty }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
     }
     function startJob(file, data) {
         allData = data; jobFile = file; jobId = file + '|' + data.length;
         const saved = lsGet(LS_RD + jobId) || {};
-        readings = saved.readings || {}; uploaded = saved.uploaded || {}; gps = saved.gps || {};
+        readings = saved.readings || {}; uploaded = saved.uploaded || {}; gps = saved.gps || {}; dirty = saved.dirty || {};
         lsSet(LS_JOB, { file, data, at: Date.now() });
         document.getElementById('uploadBanner').style.display = 'none';
         updateJobBar();
@@ -199,7 +200,9 @@
         document.getElementById('listUpload').style.display = 'block';
         updateUploadBtns();
     }
-    const pendingList = () => allData.filter(it => { const w = widOf(it); return (readings[w] || '') !== '' && !uploaded[w]; });
+    // 待上傳：有指針，且「還沒上傳」或「上傳後指針改過／重拍照片／重新定位」
+    const needsUpdate = w => { const u = uploaded[w]; return !!u && ((u.v !== undefined && String(u.v) !== String(readings[w] || '')) || !!dirty[w]); };
+    const pendingList = () => allData.filter(it => { const w = widOf(it); return (readings[w] || '') !== '' && (!uploaded[w] || needsUpdate(w)); });
     function updateUploadBtns() {
         if(uploadingAll) return;
         const n = pendingList().length;
@@ -389,7 +392,7 @@ async function parseXlsx(z){
             
             const sub = [item['路順'] !== undefined && item['路順'] !== '' ? '路順 ' + item['路順'] : '', item['用戶名稱'] || '', item['地址'] || ''].filter(Boolean).join('　');
             const rv = readings[widOf(item)];
-            const up = uploaded[widOf(item)] ? '　<span class="up-mark">☁ 已上傳</span>' : '';
+            const wi = widOf(item), up = !uploaded[wi] ? '' : (needsUpdate(wi) && (readings[wi] || '') !== '') ? '　<span class="up-mark" style="color:#e67e00;">✎ 待更新</span>' : '　<span class="up-mark">☁ 已上傳</span>';
             div.innerHTML = `${titleStr}${rv ? `　<span class="done-mark">✔ ${String(rv).replace(/[<>&]/g, '')}</span>` : ''}${up}<br><small style="color:#666;">${sub || '點擊查看詳細與回報'}</small>`;
             div.onclick = () => openDetail(item);
             view.appendChild(div);
@@ -478,7 +481,7 @@ async function parseXlsx(z){
         const u = uploaded[w], st = document.getElementById('uploadStatus');
         if(!uploadingAll) {
             st.style.color = 'var(--primary)';
-            st.textContent = u ? `☁ 本戶已上傳（指針 ${u.v !== undefined ? u.v : ''}），之後修改不會再重複上傳。` : '';
+            st.textContent = u ? `☁ 本戶已上傳（指針 ${u.v !== undefined ? u.v : ''}）。修改指針、重拍照片或重新定位後，下次上傳會更新雲端原本那一列，不會多一列。` : '';
         }
         updateUploadBtns();
 
@@ -490,6 +493,7 @@ async function parseXlsx(z){
         const k = photoKey(widOf(currentRecord));
         photoMem[k] = data;
         PhotoDB.set(k, data);
+        const pw = widOf(currentRecord); if(uploaded[pw]) { dirty[pw] = true; saveProgress(); updateUploadBtns(); }
         const img = document.getElementById('preview');
         img.src = data;
         img.style.display = 'block';
@@ -524,6 +528,7 @@ async function parseXlsx(z){
                 currentLat = position.coords.latitude;
                 currentLng = position.coords.longitude;
                 gps[widOf(currentRecord)] = { lat: currentLat, lng: currentLng };
+                if(uploaded[widOf(currentRecord)]) { dirty[widOf(currentRecord)] = true; updateUploadBtns(); }
                 saveProgress();
                 document.getElementById('gpsStatus').innerText = `已定位: ${currentLat.toFixed(5)}, ${currentLng.toFixed(5)}`;
                 document.getElementById('gpsStatus').style.color = "var(--success)";
@@ -549,7 +554,7 @@ async function parseXlsx(z){
             const text = await response.text();
             let result = null;
             try { result = JSON.parse(text); } catch(e) {}
-            if(result && result.status === 'success') return { ok: true, dup: !!result.duplicate };
+            if(result && result.status === 'success') return { ok: true, dup: !!result.duplicate, upd: !!result.updated };
             if(result) return { ok: false, msg: result.message || JSON.stringify(result) };
             return { ok: false, msg: `雲端沒有回傳正確資料（HTTP ${response.status}）：` + (text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) || '空白回應') };
         } catch (error) {
@@ -569,11 +574,11 @@ async function parseXlsx(z){
 
         uploadingAll = true;
         document.querySelectorAll('.upload-all').forEach(b => { b.disabled = true; b.textContent = '☁️ 上傳中…'; });
-        let ok = 0, dup = 0, failMsg = '';
+        let ok = 0, dup = 0, upd = 0, failMsg = '';
         try {
             for(let i = 0; i < list.length; i++) {
                 const it = list[i], w = widOf(it), v = readings[w];
-                if(uploaded[w]) continue;
+                if(uploaded[w] && !needsUpdate(w)) continue;
                 say(`上傳中 ${i + 1} / ${list.length}：水號 ${w}`, 'var(--primary)');
                 const g = gps[w];
                 const r = await postOne({
@@ -584,14 +589,16 @@ async function parseXlsx(z){
                     uploadLat: g ? g.lat : '',     // 有按「獲取現在經緯度」才有值
                     uploadLng: g ? g.lng : '',
                     photoBase64: await getPhoto(w),
-                    uploadId: `${jobFile}|${w}|${v}` // 雲端用來擋重複
+                    uploadId: `${jobFile}|${w}|${v}`, // 舊版雲端程式用來擋重複
+                    uploadKey: `${jobFile}|${w}`      // 新版：同一戶只留一列，改過就更新那一列
                 });
                 if(!r.ok) { failMsg = `第 ${i + 1} 筆（水號 ${w}）失敗：${r.msg}`; break; }
                 uploaded[w] = { v, t: Date.now() };
+                delete dirty[w];
                 saveProgress();
                 delete photoMem[photoKey(w)];
                 PhotoDB.del(photoKey(w));
-                ok++; if(r.dup) dup++;
+                ok++; if(r.dup) dup++; if(r.upd) upd++;
             }
         } finally {
             uploadingAll = false;
@@ -599,7 +606,7 @@ async function parseXlsx(z){
             if(document.getElementById('listPage').classList.contains('active')) handleSearch();
             if(jobId) { const n = allData.filter(x => (readings[widOf(x)] || '') !== '').length; document.getElementById('jobInfo').textContent = `${jobFile}　已輸入 ${n} / ${allData.length} 戶`; }
         }
-        const dupTxt = dup ? `（其中 ${dup} 筆雲端已有，未重複寫入）` : '';
+        const dupTxt = [upd ? `${upd} 筆是更新雲端原本那一列` : '', dup ? `${dup} 筆雲端已有，未重複寫入` : ''].filter(Boolean).join('、').replace(/^(.+)$/, '（其中 $1）');
         if(failMsg) {
             say(`✖ 已成功 ${ok} 筆${dupTxt}；${failMsg}。其餘尚未上傳，確認網路後再按一次會從這筆接著傳。`, 'var(--danger)');
             alert('上傳中斷，請看按鈕下方的訊息。');
