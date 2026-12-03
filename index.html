@@ -40,6 +40,9 @@
         .job-bar { background: var(--bg); border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
         .job-bar button { padding: 8px 12px; border-radius: 6px; border: 1px solid #ccc; background: #fff; font-size: 14px; }
         .done-mark { color: var(--success); font-weight: bold; }
+        .up-mark { color: var(--primary); font-weight: bold; }
+        .up-status { margin-top: 8px; font-size: 15px; font-weight: bold; min-height: 20px; overflow-wrap: anywhere; }
+        .btn:disabled { opacity: .6; cursor: default; }
         #routeMapBox { margin-top: 0; border-radius: 8px; overflow: hidden; border: 1px solid #ccc; display: none; }
         #routeMap { width: 100%; height: 300px; border: 0; display: block; }
         .btn-route { background: #6f42c1; text-decoration: none; display: flex; align-items: center; justify-content: center; }
@@ -74,6 +77,13 @@
 
 <div id="listPage" class="page active">
     <div class="job-bar" id="jobBar" style="display:none;"><span id="jobInfo"></span><button onclick="showImport()">匯入其他檔案</button></div>
+    <div id="listUpload" style="display:none; margin-bottom:12px;">
+        <div class="pair-row btn-row">
+            <button onclick="submitToGAS()" class="btn btn-success upload-all" style="margin-top:0;">☁️ 上傳已抄資料</button>
+            <button onclick="exportReadings()" class="btn btn-primary" style="margin-top:0;">📥 匯出抄表資料</button>
+        </div>
+        <div id="listUploadStatus" class="up-status"></div>
+    </div>
     <div class="file-upload-banner" id="uploadBanner">
         <strong>1. 請匯入內勤產生的抄表工作檔（Excel）</strong>
         <input type="file" id="jsonInput" accept=".xlsx,.ods,.json" onchange="loadJsonData(event)">
@@ -121,9 +131,9 @@
         <div id="noGpsAlert">⚠️ 本戶無定位 GPS 資料</div>
         <div class="pair-row btn-row">
             <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none;">📍 導航到本戶</a>
-            <button onclick="submitToGAS()" class="btn btn-success">☁️ 上傳至雲端</button>
+            <button onclick="submitToGAS()" class="btn btn-success upload-all">☁️ 上傳已抄資料</button>
         </div>
-        <div id="uploadStatus" style="margin-top:8px; font-size:15px; font-weight:bold; min-height:20px; overflow-wrap:anywhere;"></div>
+        <div id="uploadStatus" class="up-status"></div>
     </div>
 </div>
 
@@ -135,26 +145,48 @@
     let currentLng = "";
 
     // 🔴 這裡請貼上部署後取得的 Google Apps Script (Web App) 網址
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbw--XcoOUzVu-TuIM6IzX86sSYjNEjVrf2MkSIMTs6tQ0gUFF7RMGY3cXGSLHyf1YYw8Q/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbxSlX-LYoSe7JqkZaxgV5bIRV1G-KsFQ2iNZKrZGIWMurVfc4RH-6af_Huehzo6EKSLsA/exec"; 
 
     let currentIndex = -1;
     // ===== 資料保存在這支手機的瀏覽器（重新整理、關掉重開都還在） =====
     const LS_JOB = 'meterJob_v1', LS_RD = 'meterRead_v1_';
     let jobId = '', jobFile = '';
     let readings = {};   // 各戶已輸入的本期指針（依水號）
-    let uploaded = {};   // 已上傳成功的戶（依水號）
+    let uploaded = {};   // 已上傳成功的戶（依水號）：{ v: 上傳時的指針, t: 時間 }
+    let gps = {};        // 有按「獲取現在經緯度」的戶：{ lat, lng }
+    let uploadingAll = false;
+    const photoMem = {};
+    // 照片存在手機的 IndexedDB（空間比 localStorage 大），上傳成功後刪除
+    const PhotoDB = (() => {
+        let p = null;
+        const open = () => p || (p = new Promise((res, rej) => {
+            try { const r = indexedDB.open('meterPhotos', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }
+            catch(e) { rej(e); }
+        }));
+        const run = (mode, fn) => open().then(db => new Promise((res, rej) => {
+            const t = db.transaction('p', mode), q = fn(t.objectStore('p'));
+            t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
+        }));
+        return {
+            get: k => run('readonly', st => st.get(k)).catch(() => null),
+            set: (k, v) => run('readwrite', st => st.put(v, k)).catch(() => null),
+            del: k => run('readwrite', st => st.delete(k)).catch(() => null)
+        };
+    })();
+    const photoKey = w => jobId + '|' + w;
+    async function getPhoto(w) { return photoMem[photoKey(w)] || (await PhotoDB.get(photoKey(w))) || ''; }
     const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch(e) { return null; } };
     const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e) { return false; } };
     const widOf = item => { const k = Object.keys(item || {})[0]; return k ? String(item[k]) : ''; };
     let saveWarned = false;
     function saveProgress() {
         if(!jobId) return;
-        if(!lsSet(LS_RD + jobId, { readings, uploaded }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
+        if(!lsSet(LS_RD + jobId, { readings, uploaded, gps }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
     }
     function startJob(file, data) {
         allData = data; jobFile = file; jobId = file + '|' + data.length;
         const saved = lsGet(LS_RD + jobId) || {};
-        readings = saved.readings || {}; uploaded = saved.uploaded || {};
+        readings = saved.readings || {}; uploaded = saved.uploaded || {}; gps = saved.gps || {};
         lsSet(LS_JOB, { file, data, at: Date.now() });
         document.getElementById('uploadBanner').style.display = 'none';
         updateJobBar();
@@ -164,6 +196,14 @@
         const n = allData.filter(it => (readings[widOf(it)] || '') !== '').length;
         document.getElementById('jobInfo').textContent = `${jobFile}　已輸入 ${n} / ${allData.length} 戶`;
         document.getElementById('jobBar').style.display = 'flex';
+        document.getElementById('listUpload').style.display = 'block';
+        updateUploadBtns();
+    }
+    const pendingList = () => allData.filter(it => { const w = widOf(it); return (readings[w] || '') !== '' && !uploaded[w]; });
+    function updateUploadBtns() {
+        if(uploadingAll) return;
+        const n = pendingList().length;
+        document.querySelectorAll('.upload-all').forEach(b => { b.textContent = n ? `☁️ 上傳已抄（${n}）` : '☁️ 已全部上傳'; b.disabled = !n; });
     }
     function showImport() {
         document.getElementById('uploadBanner').style.display = 'block';
@@ -181,11 +221,18 @@
     const pick = (item, keys) => { for(const k of keys) if(k in item && item[k] !== '') return item[k]; return ''; };
     const isNum = v => /^-?\d+(\.\d+)?$/.test(String(v).trim());
 
+    function usageOf(item, v) {
+        const prev = pick(item, PREV_KEYS);
+        if(v === '' || v === undefined || !isNum(v) || !isNum(prev)) return '';
+        return Math.round((parseFloat(v) - parseFloat(prev)) * 1000) / 1000;
+    }
+
     function updateUsage() {
         const v = document.getElementById('noteInput').value.trim();
         const prev = pick(currentRecord, PREV_KEYS), el = document.getElementById('curUsage');
         readings[widOf(currentRecord)] = v;
         saveProgress();
+        updateUploadBtns();
         if(v !== '' && isNum(v) && isNum(prev)) {
             const d = Math.round((parseFloat(v) - parseFloat(prev)) * 1000) / 1000;
             el.textContent = d;
@@ -314,8 +361,6 @@ async function parseXlsx(z){
     function stepRecord(d) {
         const i = currentIndex + d;
         if(i < 0 || i >= allData.length) return;
-        const dirty = !uploaded[widOf(currentRecord)] && (document.getElementById('noteInput').value.trim() || photoBase64);
-        if(dirty && !confirm('本戶的本期指針或照片還沒上傳，確定要離開嗎？')) return;
         openDetail(allData[i]);
     }
 
@@ -344,7 +389,8 @@ async function parseXlsx(z){
             
             const sub = [item['路順'] !== undefined && item['路順'] !== '' ? '路順 ' + item['路順'] : '', item['用戶名稱'] || '', item['地址'] || ''].filter(Boolean).join('　');
             const rv = readings[widOf(item)];
-            div.innerHTML = `${titleStr}${rv ? `　<span class="done-mark">✔ ${String(rv).replace(/[<>&]/g, '')}</span>` : ''}<br><small style="color:#666;">${sub || '點擊查看詳細與回報'}</small>`;
+            const up = uploaded[widOf(item)] ? '　<span class="up-mark">☁ 已上傳</span>' : '';
+            div.innerHTML = `${titleStr}${rv ? `　<span class="done-mark">✔ ${String(rv).replace(/[<>&]/g, '')}</span>` : ''}${up}<br><small style="color:#666;">${sub || '點擊查看詳細與回報'}</small>`;
             div.onclick = () => openDetail(item);
             view.appendChild(div);
         }
@@ -420,16 +466,33 @@ async function parseXlsx(z){
         document.getElementById('prevReading').textContent = pv === '' ? '-' : pv;
         document.getElementById('prevUsage').textContent = pu === '' ? '-' : pu;
         updateUsage();
+        const w = widOf(item);
         document.getElementById('cameraInput').value = '';
-        document.getElementById('uploadStatus').textContent = '';
         document.getElementById('preview').style.display = 'none';
         photoBase64 = "";
-        currentLat = "";
-        currentLng = "";
-        document.getElementById('gpsStatus').innerText = "尚未獲取定位";
-        document.getElementById('gpsStatus').style.color = "#d9534f";
+        getPhoto(w).then(d => { if(d && currentRecord === item) { photoBase64 = d; const img = document.getElementById('preview'); img.src = d; img.style.display = 'block'; } });
+        const g = gps[w];
+        currentLat = g ? g.lat : ""; currentLng = g ? g.lng : "";
+        document.getElementById('gpsStatus').innerText = g ? `已定位: ${(+g.lat).toFixed(5)}, ${(+g.lng).toFixed(5)}` : "尚未獲取定位";
+        document.getElementById('gpsStatus').style.color = g ? "var(--success)" : "#d9534f";
+        const u = uploaded[w], st = document.getElementById('uploadStatus');
+        if(!uploadingAll) {
+            st.style.color = 'var(--primary)';
+            st.textContent = u ? `☁ 本戶已上傳（指針 ${u.v !== undefined ? u.v : ''}），之後修改不會再重複上傳。` : '';
+        }
+        updateUploadBtns();
 
         switchPage('detailPage');
+    }
+
+    function keepPhoto(data) {
+        photoBase64 = data;
+        const k = photoKey(widOf(currentRecord));
+        photoMem[k] = data;
+        PhotoDB.set(k, data);
+        const img = document.getElementById('preview');
+        img.src = data;
+        img.style.display = 'block';
     }
 
     function previewImage(event) {
@@ -442,16 +505,13 @@ async function parseXlsx(z){
             const c = document.createElement('canvas');
             c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
             c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-            photoBase64 = c.toDataURL('image/jpeg', 0.75);
             URL.revokeObjectURL(url);
-            const img = document.getElementById('preview');
-            img.src = photoBase64;
-            img.style.display = 'block';
+            keepPhoto(c.toDataURL('image/jpeg', 0.75));
         };
         im.onerror = function() {
             URL.revokeObjectURL(url);
             const reader = new FileReader();
-            reader.onload = e => { photoBase64 = e.target.result; const img = document.getElementById('preview'); img.src = photoBase64; img.style.display = 'block'; };
+            reader.onload = e => keepPhoto(e.target.result);
             reader.readAsDataURL(file);
         };
         im.src = url;
@@ -463,6 +523,8 @@ async function parseXlsx(z){
             navigator.geolocation.getCurrentPosition(function(position) {
                 currentLat = position.coords.latitude;
                 currentLng = position.coords.longitude;
+                gps[widOf(currentRecord)] = { lat: currentLat, lng: currentLng };
+                saveProgress();
                 document.getElementById('gpsStatus').innerText = `已定位: ${currentLat.toFixed(5)}, ${currentLng.toFixed(5)}`;
                 document.getElementById('gpsStatus').style.color = "var(--success)";
             }, function(error) {
@@ -474,80 +536,146 @@ async function parseXlsx(z){
         }
     }
 
-    async function submitToGAS() {
-        if(GAS_URL === "YOUR_GAS_WEB_APP_URL_HERE") {
-            alert("請先在程式碼中填入部署好的 GAS 網址！");
-            return;
-        }
-        
-        // 還沒按「獲取現在經緯度」就自動抓一次定位（最多等 10 秒，抓不到照樣上傳）
-        if(!currentLat && "geolocation" in navigator) {
-            document.getElementById('uploadStatus').textContent = '定位中…';
-            await new Promise(res => navigator.geolocation.getCurrentPosition(pos => {
-                currentLat = pos.coords.latitude; currentLng = pos.coords.longitude;
-                document.getElementById('gpsStatus').innerText = `已定位: ${currentLat.toFixed(5)}, ${currentLng.toFixed(5)}`;
-                document.getElementById('gpsStatus').style.color = "var(--success)";
-                res();
-            }, () => res(), { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }));
-        }
-
-        // 取出水號 (假設 JSON 第一個 Key 是水號)
-        const keys = Object.keys(currentRecord);
-        const waterId = currentRecord[keys[0]];
-
-        const payload = {
-            waterId: waterId,
-            note: document.getElementById('noteInput').value,          // 本期指針（沿用原本 note 欄位）
-            reading: document.getElementById('noteInput').value,
-            usage: document.getElementById('curUsage').textContent === '-' ? '' : document.getElementById('curUsage').textContent,
-            uploadLat: currentLat,
-            uploadLng: currentLng,
-            photoBase64: photoBase64
-        };
-
-        const btn = document.querySelector('.btn-success'), st = document.getElementById('uploadStatus');
-        const say = (msg, color) => { st.textContent = msg; st.style.color = color || '#333'; };
-        const body = JSON.stringify(payload);
-        btn.innerText = "☁️ 傳送中...";
-        btn.disabled = true;
-        say(`傳送中…（約 ${Math.max(1, Math.round(body.length / 1024))} KB）`, '#0056B3');
-
+    // 上傳一筆，回傳 { ok, msg }
+    async function postOne(payload) {
         const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 60000);
         try {
-            // 使用 text/plain 繞過 CORS preflight
             const response = await fetch(GAS_URL, {
                 method: "POST",
-                headers: { "Content-Type": "text/plain;charset=utf-8" },
-                body,
+                headers: { "Content-Type": "text/plain;charset=utf-8" },  // 使用 text/plain 繞過 CORS preflight
+                body: JSON.stringify(payload),
                 signal: ctrl.signal
             });
             const text = await response.text();
             let result = null;
             try { result = JSON.parse(text); } catch(e) {}
-            if(result && result.status === 'success') {
-                uploaded[widOf(currentRecord)] = true;
-                saveProgress();
-                say('✔ 回報成功', 'var(--success)');
-                alert('回報成功！');
-                switchPage('listPage');
-            } else if(result) {
-                say('✖ 上傳失敗：' + (result.message || JSON.stringify(result)), 'var(--danger)');
-                alert('上傳失敗: ' + (result.message || ''));
-            } else {
-                const plain = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
-                say(`✖ 雲端沒有回傳正確資料（HTTP ${response.status}）：${plain || '空白回應'}`, 'var(--danger)');
-                alert('上傳失敗：雲端程式回傳錯誤，請看按鈕下方的訊息。');
-            }
+            if(result && result.status === 'success') return { ok: true, dup: !!result.duplicate };
+            if(result) return { ok: false, msg: result.message || JSON.stringify(result) };
+            return { ok: false, msg: `雲端沒有回傳正確資料（HTTP ${response.status}）：` + (text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) || '空白回應') };
         } catch (error) {
-            console.error(error);
-            if(error.name === 'AbortError') say('✖ 等了 60 秒雲端都沒回應，請確認網路後再試一次。', 'var(--danger)');
-            else say('✖ 連不到雲端：' + (error.message || error) + '（請確認網路，以及 GAS 部署的存取權為「所有人」）', 'var(--danger)');
-            alert("上傳失敗，請看按鈕下方的訊息。");
+            if(error.name === 'AbortError') return { ok: false, msg: '等了 60 秒雲端都沒回應' };
+            return { ok: false, msg: '連不到雲端：' + (error.message || error) };
+        } finally { clearTimeout(timer); }
+    }
+
+    // 一次上傳全部「已輸入本期指針、還沒上傳」的戶，依路順一筆一筆傳
+    async function submitToGAS() {
+        if(GAS_URL === "YOUR_GAS_WEB_APP_URL_HERE") { alert("請先在程式碼中填入部署好的 GAS 網址！"); return; }
+        if(uploadingAll) return;
+        if(currentRecord && document.getElementById('detailPage').classList.contains('active')) updateUsage();
+        const list = pendingList();
+        const say = (msg, color) => ['uploadStatus', 'listUploadStatus'].forEach(id => { const el = document.getElementById(id); el.textContent = msg; el.style.color = color || '#333'; });
+        if(!list.length) { say('沒有待上傳的資料（已輸入指針的戶都已上傳）', 'var(--primary)'); return; }
+
+        uploadingAll = true;
+        document.querySelectorAll('.upload-all').forEach(b => { b.disabled = true; b.textContent = '☁️ 上傳中…'; });
+        let ok = 0, dup = 0, failMsg = '';
+        try {
+            for(let i = 0; i < list.length; i++) {
+                const it = list[i], w = widOf(it), v = readings[w];
+                if(uploaded[w]) continue;
+                say(`上傳中 ${i + 1} / ${list.length}：水號 ${w}`, 'var(--primary)');
+                const g = gps[w];
+                const r = await postOne({
+                    waterId: w,
+                    note: v,                       // 本期指針（沿用原本 note 欄位）
+                    reading: v,
+                    usage: usageOf(it, v),
+                    uploadLat: g ? g.lat : '',     // 有按「獲取現在經緯度」才有值
+                    uploadLng: g ? g.lng : '',
+                    photoBase64: await getPhoto(w),
+                    uploadId: `${jobFile}|${w}|${v}` // 雲端用來擋重複
+                });
+                if(!r.ok) { failMsg = `第 ${i + 1} 筆（水號 ${w}）失敗：${r.msg}`; break; }
+                uploaded[w] = { v, t: Date.now() };
+                saveProgress();
+                delete photoMem[photoKey(w)];
+                PhotoDB.del(photoKey(w));
+                ok++; if(r.dup) dup++;
+            }
         } finally {
-            clearTimeout(timer);
-            btn.innerText = "☁️ 上傳至雲端";
-            btn.disabled = false;
+            uploadingAll = false;
+            updateUploadBtns();
+            if(document.getElementById('listPage').classList.contains('active')) handleSearch();
+            if(jobId) { const n = allData.filter(x => (readings[widOf(x)] || '') !== '').length; document.getElementById('jobInfo').textContent = `${jobFile}　已輸入 ${n} / ${allData.length} 戶`; }
         }
+        const dupTxt = dup ? `（其中 ${dup} 筆雲端已有，未重複寫入）` : '';
+        if(failMsg) {
+            say(`✖ 已成功 ${ok} 筆${dupTxt}；${failMsg}。其餘尚未上傳，確認網路後再按一次會從這筆接著傳。`, 'var(--danger)');
+            alert('上傳中斷，請看按鈕下方的訊息。');
+        } else {
+            say(`✔ 全部上傳完成，共 ${ok} 筆${dupTxt}`, 'var(--success)');
+            alert(`上傳完成，共 ${ok} 筆`);
+        }
+    }
+
+    // ===== 匯出抄表資料（Excel） =====
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function makeZip(files,type){
+ const enc=new TextEncoder(),parts=[],cd=[];let off=0;const d=new Date();
+ const dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1);
+ for(const f of files){
+  const nm=enc.encode(f.name),data=f.data,crc=crc32(data);
+  const h=new DataView(new ArrayBuffer(30));
+  h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(10,tm,true);h.setUint16(12,dt,true);
+  h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,nm.length,true);
+  parts.push(new Uint8Array(h.buffer),nm,data);
+  const c=new DataView(new ArrayBuffer(46));
+  c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(12,tm,true);c.setUint16(14,dt,true);
+  c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+  cd.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+data.length;
+ }
+ const cs=cd.reduce((s,a)=>s+a.length,0),e=new DataView(new ArrayBuffer(22));
+ e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+ return new Blob([...parts,...cd,new Uint8Array(e.buffer)],{type});
+}
+const xe=s=>String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function colL(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s}
+function buildXlsx(sheets){
+ const enc=new TextEncoder(),ss=[],sm=new Map(),si=s=>{if(!sm.has(s)){sm.set(s,ss.length);ss.push(s)}return sm.get(s)},files=[];
+ const M='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+ sheets.forEach((sh,k)=>{
+  const x=[H+`<worksheet ${M}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`];
+  if(sh.widths)x.push('<cols>'+sh.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')+'</cols>');
+  x.push('<sheetData>');
+  sh.rows.forEach((r,ri)=>{x.push(`<row r="${ri+1}">`);r.forEach((val,ci)=>{if(val===null||val===undefined||val==='')return;const ref=colL(ci)+(ri+1),st=ri===0?' s="1"':'';
+   x.push(typeof val==='number'&&isFinite(val)?`<c r="${ref}"${st}><v>${val}</v></c>`:`<c r="${ref}"${st} t="s"><v>${si(String(val))}</v></c>`)});x.push('</row>')});
+  x.push('</sheetData></worksheet>');files.push({name:`xl/worksheets/sheet${k+1}.xml`,data:enc.encode(x.join(''))});
+ });
+ const R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',P='http://schemas.openxmlformats.org/package/2006/relationships';
+ const nm=sheets.map(s=>xe(s.name.replace(/[\[\]:*?\/\\]/g,'_').slice(0,31)));
+ files.unshift(
+  {name:'[Content_Types].xml',data:enc.encode(H+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`)},
+  {name:'_rels/.rels',data:enc.encode(H+`<Relationships xmlns="${P}"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)},
+  {name:'xl/workbook.xml',data:enc.encode(H+`<workbook ${M} xmlns:r="${R}"><sheets>${nm.map((n,i)=>`<sheet name="${n}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`)},
+  {name:'xl/_rels/workbook.xml.rels',data:enc.encode(H+`<Relationships xmlns="${P}">${sheets.map((s,i)=>`<Relationship Id="rId${i+1}" Type="${R}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="${R}/styles" Target="styles.xml"/><Relationship Id="rId${sheets.length+2}" Type="${R}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`)},
+  {name:'xl/styles.xml',data:enc.encode(H+`<styleSheet ${M}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`)}
+ );
+ files.push({name:'xl/sharedStrings.xml',data:enc.encode(H+`<sst ${M} count="${ss.length}" uniqueCount="${ss.length}">${ss.map(s=>`<si><t xml:space="preserve">${xe(s)}</t></si>`).join('')}</sst>`)});
+ return makeZip(files,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+    function exportReadings() {
+        if(!allData.length) { alert('請先匯入抄表工作檔'); return; }
+        const H = ['路順', '水號', '工作區', '用戶名稱', '地址', '表號', '上期指針', '上期水量', '本期指針', '本期水量', '打卡緯度', '打卡經度', '上傳狀態', '上傳時間'];
+        const num = v => (v !== '' && v !== undefined && isNum(v)) ? parseFloat(v) : (v ?? '');
+        const pad2 = n => String(n).padStart(2, '0');
+        const fmtT = t => { if(!t) return ''; const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+        const rows = [H, ...allData.map((it, i) => {
+            const w = widOf(it), v = readings[w] || '', g = gps[w], u = uploaded[w];
+            return [num(it['路順'] !== undefined && it['路順'] !== '' ? it['路順'] : i + 1), w, it['工作區'] ?? '', it['用戶名稱'] ?? '', it['地址'] ?? '', it['表號'] ?? '',
+                num(pick(it, PREV_KEYS)), num(pick(it, USE_KEYS)), num(v), v === '' ? '' : usageOf(it, v),
+                g ? g.lat : '', g ? g.lng : '', u ? '已上傳' : (v === '' ? '' : '未上傳'), u && u.t ? fmtT(u.t) : ''];
+        })];
+        const blob = buildXlsx([{ name: '抄表資料', rows, widths: [7, 16, 8, 12, 32, 12, 10, 10, 10, 10, 12, 12, 10, 17] }]);
+        const area = (allData[0] && allData[0]['工作區']) ? String(allData[0]['工作區']) : '';
+        const d = new Date(), stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`;
+        const name = `抄表資料${area ? '_' + area : ''}_${stamp}.xlsx`.replace(/[^\p{L}\p{N} ._-]/gu, '_');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
     }
 
     // 開啟網頁時自動載入上次的工作檔與進度
