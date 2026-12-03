@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>行動抄表與影像回報系統</title>
+    <style>
+        :root {
+            --primary: #0056B3;
+            --success: #1E7E34;
+            --bg: #F0F4F8;
+            --danger: #dc3545;
+        }
+        body { font-family: -apple-system, sans-serif; margin: 0; padding: 0; background-color: white; color: black; }
+        .header { position: sticky; top: 0; background: white; padding: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); z-index: 100; }
+        .search-box { width: 100%; padding: 12px; font-size: 18px; border: 2px solid var(--primary); border-radius: 8px; box-sizing: border-box; }
+        .page { display: none; padding: 15px; }
+        .page.active { display: block; }
+        .list-item { background: var(--bg); padding: 15px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #ccc; cursor: pointer; }
+        .detail-card { background: white; padding: 15px; border-radius: 12px; border: 2px solid #ccc; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .btn { display: block; width: 100%; padding: 15px; font-size: 18px; font-weight: bold; text-align: center; border: none; border-radius: 8px; margin-top: 10px; color: white; cursor: pointer; box-sizing: border-box; }
+        .btn-primary { background: var(--primary); }
+        .btn-success { background: var(--success); }
+        .btn-route { background: #6f42c1; text-decoration: none; display: flex; align-items: center; justify-content: center; }
+        .step-row { display: flex; gap: 10px; }
+        .step-row .btn { margin-top: 0; }
+        .btn-step { background: #5a6268; }
+        .btn-step:disabled { background: #c8ccd0; cursor: default; }
+        .seq-info { font-size: 15px; color: #444; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .seq-info b { font-size: 22px; color: var(--primary); }
+        .next-info { background: var(--bg); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 15px; color: #333; }
+        .btn-nav { background: #ff9800; text-decoration: none; display: flex; align-items: center; justify-content: center; }
+        .dynamic-field { margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px dashed #eee; }
+        .dynamic-field strong { color: #444; display: block; font-size: 14px; }
+        .dynamic-field span { font-size: 18px; font-weight: bold; }
+        input[type="file"], textarea { width: 100%; padding: 10px; margin-top: 5px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
+        #preview { max-width: 100%; margin-top: 10px; display: none; border-radius: 8px; }
+        #gpsStatus { font-size: 14px; color: #d9534f; margin-top: 5px; font-weight: bold; }
+        .file-upload-banner { background: #fff3cd; padding: 15px; text-align: center; border-radius: 8px; margin-bottom: 15px; border: 1px solid #ffeeba; }
+        #noGpsAlert { color: var(--danger); font-weight: bold; text-align: center; padding: 15px 0; font-size: 16px; display: none; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <input type="text" id="searchInput" class="search-box" placeholder="輸入關鍵字模糊搜尋..." oninput="handleSearch()">
+</div>
+
+<div id="listPage" class="page active">
+    <div class="file-upload-banner" id="uploadBanner">
+        <strong>1. 請匯入內勤產生的抄表工作檔（Excel）</strong>
+        <input type="file" id="jsonInput" accept=".xlsx,.ods,.json" onchange="loadJsonData(event)">
+    </div>
+    <div id="listView">請先匯入資料...</div>
+</div>
+
+<div id="detailPage" class="page">
+    <div class="detail-card">
+        <div class="seq-info"><button onclick="switchPage('listPage')" style="padding:8px; border-radius:5px; border:1px solid #ccc;">⬅ 返回列表</button><span id="seqInfo"></span></div>
+        <div class="step-row" style="margin-bottom:15px;">
+            <button id="prevBtn" class="btn btn-step" onclick="stepRecord(-1)">◀ 上一戶</button>
+            <button id="nextBtn" class="btn btn-step" onclick="stepRecord(1)">下一戶 ▶</button>
+        </div>
+        
+        <div id="dynamicFields"></div>
+
+        <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none;">📍 開啟 Google 地圖導航</a>
+        <div id="noGpsAlert">⚠️ 本戶無定位 GPS 資料</div>
+        <div id="nextInfo" class="next-info" style="display:none;"></div>
+        <a id="routeBtn" href="#" target="_blank" class="btn btn-route" style="display:none;">🧭 Google 路線：本戶 → 下一戶</a>
+        
+        <hr style="margin: 20px 0; border: 0; border-top: 2px solid #eee;">
+        
+        <div style="margin-bottom: 15px;">
+            <strong>📝 現場備註</strong>
+            <textarea id="noteInput" rows="3" placeholder="請輸入現場狀況..."></textarea>
+        </div>
+
+        <div style="margin-bottom: 15px;">
+            <strong>📸 現場拍照 (直接喚醒相機)</strong>
+            <input type="file" accept="image/*" capture="environment" id="cameraInput" onchange="previewImage(event)">
+            <img id="preview" src="#" alt="預覽圖" />
+        </div>
+
+        <div style="margin-bottom: 15px;">
+            <strong>📡 目前定位打卡</strong>
+            <button onclick="getGPS()" class="btn" style="background:#17a2b8;">獲取現在經緯度</button>
+            <div id="gpsStatus">尚未獲取定位</div>
+        </div>
+
+        <button onclick="submitToGAS()" class="btn btn-success">☁️ 上傳至雲端</button>
+    </div>
+</div>
+
+<script>
+    let allData = [];
+    let currentRecord = null;
+    let photoBase64 = "";
+    let currentLat = "";
+    let currentLng = "";
+
+    // 🔴 這裡請貼上部署後取得的 Google Apps Script (Web App) 網址
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbwgsMOJSugK4RIRinXrUXUuB_CUGofKHt-5YaQ2kJFOprK1h0rdOsw614SRXMujKv9uHA/exec"; 
+
+    let currentIndex = -1;
+
+    // ===== 讀取 Excel（.xlsx / .ods）抄表工作檔；舊的 JSON 檔也仍可匯入 =====
+async function unzip(buf){
+ const u=new Uint8Array(buf),v=new DataView(buf);let p=-1;
+ for(let i=u.length-22;i>=Math.max(0,u.length-70000);i--)if(v.getUint32(i,true)===0x06054b50){p=i;break}
+ if(p<0)throw new Error('不是有效的 ODS／XLSX 檔');
+ const n=v.getUint16(p+10,true);let o=v.getUint32(p+16,true);const ents={},dec=new TextDecoder();
+ for(let k=0;k<n&&v.getUint32(o,true)===0x02014b50;k++){
+  const nl=v.getUint16(o+28,true),el=v.getUint16(o+30,true),cl=v.getUint16(o+32,true);
+  ents[dec.decode(u.subarray(o+46,o+46+nl))]={m:v.getUint16(o+10,true),cs:v.getUint32(o+20,true),lo:v.getUint32(o+42,true)};o+=46+nl+el+cl;
+ }
+ return{has:nm=>!!ents[nm],async text(nm){const e=ents[nm];if(!e)return null;const s=e.lo+30+v.getUint16(e.lo+26,true)+v.getUint16(e.lo+28,true);const raw=u.subarray(s,s+e.cs);let out;
+  if(e.m===0)out=raw;else if(e.m===8){if(typeof DecompressionStream==='undefined')throw new Error('這個瀏覽器太舊，無法解壓縮，請更新');out=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}else throw new Error('不支援的壓縮格式');
+  return new TextDecoder().decode(out)}};
+}
+function colI(ref){let n=0;for(const ch of ref){const c=ch.charCodeAt(0);if(c<65||c>90)break;n=n*26+c-64}return n-1}
+/* ---------- 讀檔：ODS / XLSX / CSV ---------- */
+const NS={t:'urn:oasis:names:tc:opendocument:xmlns:table:1.0',o:'urn:oasis:names:tc:opendocument:xmlns:office:1.0',x:'urn:oasis:names:tc:opendocument:xmlns:text:1.0'};
+const XP=s=>{const d=new DOMParser().parseFromString(s,'application/xml');if(d.getElementsByTagName('parsererror').length)throw new Error('檔案內容無法解析');return d};
+function odsText(n){let s='';for(const c of n.childNodes){if(c.nodeType===3)s+=c.data;else if(c.nodeType===1){const l=c.localName;
+ if(l==='s')s+=' '.repeat(+(c.getAttributeNS(NS.x,'c')||1));else if(l==='tab')s+='\t';else if(l==='line-break')s+='\n';else if(l==='annotation')continue;else{if(l==='p'&&s)s+='\n';s+=odsText(c)}}}return s}
+function odsVal(c){const vt=c.getAttributeNS(NS.o,'value-type');if(vt==='float'||vt==='percentage'||vt==='currency'){const v=c.getAttributeNS(NS.o,'value');if(v!==null&&v!=='')return+v}return odsText(c).trim()}
+function parseOds(xml){
+ const doc=XP(xml),out=[];
+ for(const t of doc.getElementsByTagNameNS(NS.t,'table')){
+  const rows=[];
+  for(const r of t.getElementsByTagNameNS(NS.t,'table-row')){
+   const rr=+(r.getAttributeNS(NS.t,'number-rows-repeated')||1),cells=[];
+   for(const c of r.children){if(c.localName!=='table-cell'&&c.localName!=='covered-table-cell')continue;
+    const rep=+(c.getAttributeNS(NS.t,'number-columns-repeated')||1),val=odsVal(c);for(let i=0;i<rep&&cells.length<400;i++)cells.push(val)}
+   while(cells.length&&cells[cells.length-1]==='')cells.pop();
+   if(!cells.length){if(rr<=200)for(let i=0;i<rr;i++)rows.push([])}else for(let i=0;i<Math.min(rr,5000);i++)rows.push(cells.slice());
+  }
+  while(rows.length&&!rows[rows.length-1].length)rows.pop();
+  out.push({name:t.getAttributeNS(NS.t,'name')||('工作表'+(out.length+1)),rows});
+ }
+ return out;
+}
+async function parseXlsx(z){
+ const T=(d,n)=>d.getElementsByTagNameNS('*',n);
+ const wb=XP(await z.text('xl/workbook.xml')),rx=await z.text('xl/_rels/workbook.xml.rels'),rm={};
+ if(rx)for(const r of T(XP(rx),'Relationship'))rm[r.getAttribute('Id')]=r.getAttribute('Target');
+ const sst=[],sx=await z.text('xl/sharedStrings.xml');
+ if(sx)for(const si of T(XP(sx),'si')){let s='';for(const t of T(si,'t'))if(t.parentNode.localName!=='rPh')s+=t.textContent;sst.push(s)}
+ const out=[];
+ for(const s of T(wb,'sheet')){
+  const id=s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')||s.getAttribute('r:id');
+  let tg=rm[id]||'';tg=tg.startsWith('/')?tg.slice(1):'xl/'+tg.replace(/^\.\//,'');
+  const x=await z.text(tg);if(!x)continue;const rows=[];
+  for(const r of T(XP(x),'row')){const ri=(+r.getAttribute('r')||rows.length+1)-1,arr=[];let ci=0;
+   for(const c of T(r,'c')){const ref=c.getAttribute('r');if(ref)ci=colI(ref);const t=c.getAttribute('t');let val='';
+    if(t==='inlineStr')val=[...T(c,'t')].map(e=>e.textContent).join('');
+    else{const vv=T(c,'v')[0];if(vv){const tx=vv.textContent;val=t==='s'?(sst[+tx]??''):(t==='str'||t==='e')?tx:t==='b'?(tx==='1'?'TRUE':'FALSE'):(tx===''?'':+tx)}}
+    arr[ci]=typeof val==='string'?val.trim():val;ci++}
+   for(let i=0;i<arr.length;i++)if(arr[i]===undefined)arr[i]='';rows[ri]=arr}
+  for(let i=0;i<rows.length;i++)if(!rows[i])rows[i]=[];
+  out.push({name:s.getAttribute('name'),rows});
+ }
+ return out;
+}
+
+    function sheetToRecords(sheets) {
+        const sh = sheets.find(s => s.name === '抄表工作檔') || sheets.find(s => s.rows.length > 1) || sheets[0];
+        if(!sh) throw new Error('檔案裡沒有資料');
+        let hi = sh.rows.findIndex(r => r.some(v => String(v).trim() === '水號'));
+        if(hi < 0) hi = 0;
+        const hs = sh.rows[hi].map((h, i) => String(h ?? '').trim() || ('第' + (i + 1) + '欄'));
+        const out = [];
+        for(const r of sh.rows.slice(hi + 1)) {
+            if(!r.some(v => String(v ?? '').trim() !== '')) continue;
+            const o = {};
+            hs.forEach((h, i) => { const v = r[i]; o[h] = (v === undefined || v === null) ? '' : (typeof v === 'number' ? v : String(v).trim()); });
+            out.push(o);
+        }
+        if('路順' in (out[0] || {})) out.sort((a, b) => (parseFloat(a['路順']) || 0) - (parseFloat(b['路順']) || 0));
+        return out;
+    }
+
+    async function loadJsonData(e) {
+        const file = e.target.files[0];
+        if(!file) return;
+        try {
+            const name = file.name.toLowerCase();
+            if(name.endsWith('.json')) {
+                allData = JSON.parse(await file.text());
+            } else {
+                const z = await unzip(await file.arrayBuffer());
+                const sheets = z.has('content.xml') ? parseOds(await z.text('content.xml')) : await parseXlsx(z);
+                allData = sheetToRecords(sheets);
+            }
+            if(!Array.isArray(allData) || !allData.length) throw new Error('沒有資料');
+            document.getElementById('uploadBanner').style.display = 'none';
+            renderList(allData);
+        } catch (err) {
+            alert("檔案格式錯誤！請確認是內勤工具匯出的抄表工作檔（Excel）。\n" + (err.message || ''));
+        }
+    }
+
+    // 有座標用座標，沒有就用地址
+    function placeOf(item) {
+        if(item['緯度'] && item['經度'] && parseFloat(item['經度']) !== 0 && parseFloat(item['緯度']) !== 0) return `${item['緯度']},${item['經度']}`;
+        return item['地址'] ? String(item['地址']) : '';
+    }
+
+    function stepRecord(d) {
+        const i = currentIndex + d;
+        if(i < 0 || i >= allData.length) return;
+        const dirty = document.getElementById('noteInput').value.trim() || photoBase64;
+        if(dirty && !confirm('本戶的備註或照片還沒上傳，確定要離開嗎？')) return;
+        openDetail(allData[i]);
+    }
+
+    function handleSearch() {
+        const q = document.getElementById('searchInput').value.toLowerCase();
+        if(!q) { renderList(allData); return; }
+        
+        const filtered = allData.filter(item => {
+            return Object.values(item).some(val => String(val).toLowerCase().includes(q));
+        });
+        renderList(filtered);
+    }
+
+    function renderList(dataArray) {
+        const view = document.getElementById('listView');
+        view.innerHTML = '';
+        const limit = Math.min(dataArray.length, 100);
+        
+        for(let i=0; i<limit; i++) {
+            const item = dataArray[i];
+            const div = document.createElement('div');
+            div.className = 'list-item';
+            // 動態抓取第一欄(通常是水號)與其他幾個欄位預覽
+            const keys = Object.keys(item);
+            const titleStr = keys.length > 0 ? `<strong>${item[keys[0]]}</strong>` : '未知';
+            
+            const sub = [item['路順'] !== undefined && item['路順'] !== '' ? '路順 ' + item['路順'] : '', item['用戶名稱'] || '', item['地址'] || ''].filter(Boolean).join('　');
+            div.innerHTML = `${titleStr}<br><small style="color:#666;">${sub || '點擊查看詳細與回報'}</small>`;
+            div.onclick = () => openDetail(item);
+            view.appendChild(div);
+        }
+    }
+
+    function openDetail(item) {
+        currentRecord = item;
+        currentIndex = allData.indexOf(item);
+        const container = document.getElementById('dynamicFields');
+        container.innerHTML = '';
+        
+        // 動態產生欄位顯示
+        for(const [key, value] of Object.entries(item)) {
+            if(key === '經度' || key === '緯度') continue;
+            container.innerHTML += `<div class="dynamic-field"><strong>${key}</strong><span>${value || '-'}</span></div>`;
+        }
+
+        // 導航按鈕與無定位提示處理
+        const navBtn = document.getElementById('navBtn');
+        const noGpsAlert = document.getElementById('noGpsAlert');
+        
+        if(item['緯度'] && item['經度'] && parseFloat(item['經度']) !== 0 && parseFloat(item['緯度']) !== 0) {
+            navBtn.href = `https://www.google.com/maps/dir/?api=1&destination=${item['緯度']},${item['經度']}`;
+            navBtn.style.display = 'flex';
+            noGpsAlert.style.display = 'none';
+        } else {
+            navBtn.style.display = 'none';
+            noGpsAlert.style.display = 'block';
+        }
+
+        // 上一戶／下一戶、本戶 → 下一戶 路線
+        const total = allData.length, next = allData[currentIndex + 1];
+        document.getElementById('seqInfo').innerHTML = `第 <b>${currentIndex + 1}</b> / ${total} 戶`;
+        document.getElementById('prevBtn').disabled = currentIndex <= 0;
+        document.getElementById('nextBtn').disabled = currentIndex >= total - 1;
+        const routeBtn = document.getElementById('routeBtn'), nextInfo = document.getElementById('nextInfo');
+        if(next) {
+            const nk = Object.keys(next);
+            nextInfo.innerHTML = `下一戶：${next['路順'] !== undefined ? '路順 ' + next['路順'] + '　' : ''}${next[nk[0]]}　${next['用戶名稱'] || ''}<br>${next['地址'] || ''}`;
+            nextInfo.style.display = 'block';
+            const o = placeOf(item), d = placeOf(next);
+            if(d) {
+                routeBtn.href = `https://www.google.com/maps/dir/?api=1${o ? '&origin=' + encodeURIComponent(o) : ''}&destination=${encodeURIComponent(d)}`;
+                routeBtn.style.display = 'flex';
+            } else routeBtn.style.display = 'none';
+        } else {
+            nextInfo.innerHTML = '這是最後一戶。';
+            nextInfo.style.display = 'block';
+            routeBtn.style.display = 'none';
+        }
+
+        // 清空輸入
+        document.getElementById('noteInput').value = '';
+        document.getElementById('cameraInput').value = '';
+        document.getElementById('preview').style.display = 'none';
+        photoBase64 = "";
+        currentLat = "";
+        currentLng = "";
+        document.getElementById('gpsStatus').innerText = "尚未獲取定位";
+        document.getElementById('gpsStatus').style.color = "#d9534f";
+
+        switchPage('detailPage');
+    }
+
+    function previewImage(event) {
+        const file = event.target.files[0];
+        if(!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const img = document.getElementById('preview');
+            img.src = e.target.result;
+            img.style.display = 'block';
+            photoBase64 = e.target.result; 
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function getGPS() {
+        if ("geolocation" in navigator) {
+            document.getElementById('gpsStatus').innerText = "定位中...";
+            navigator.geolocation.getCurrentPosition(function(position) {
+                currentLat = position.coords.latitude;
+                currentLng = position.coords.longitude;
+                document.getElementById('gpsStatus').innerText = `已定位: ${currentLat.toFixed(5)}, ${currentLng.toFixed(5)}`;
+                document.getElementById('gpsStatus').style.color = "var(--success)";
+            }, function(error) {
+                alert("無法獲取位置，請確認是否開啟 GPS 權限！");
+                document.getElementById('gpsStatus').innerText = "定位失敗";
+            }, { enableHighAccuracy: true });
+        } else {
+            alert("您的裝置不支援地理定位");
+        }
+    }
+
+    async function submitToGAS() {
+        if(GAS_URL === "YOUR_GAS_WEB_APP_URL_HERE") {
+            alert("請先在程式碼中填入部署好的 GAS 網址！");
+            return;
+        }
+        
+        // 取出水號 (假設 JSON 第一個 Key 是水號)
+        const keys = Object.keys(currentRecord);
+        const waterId = currentRecord[keys[0]];
+
+        const payload = {
+            waterId: waterId,
+            note: document.getElementById('noteInput').value,
+            uploadLat: currentLat,
+            uploadLng: currentLng,
+            photoBase64: photoBase64,
+            originalData: currentRecord // 附帶原始資料備查
+        };
+
+        const btn = document.querySelector('.btn-success');
+        btn.innerText = "☁️ 傳送中...";
+        btn.disabled = true;
+
+        try {
+            // 使用 text/plain 繞過 CORS preflight
+            const response = await fetch(GAS_URL, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if(result.status === 'success') {
+                alert('回報成功！');
+                switchPage('listPage');
+            } else {
+                alert('上傳失敗: ' + result.message);
+            }
+        } catch (error) {
+            console.error(error);
+            alert("網路錯誤或 CORS 被阻擋，請確認 GAS 部署設定為『任何人』。");
+        } finally {
+            btn.innerText = "☁️ 上傳至雲端";
+            btn.disabled = false;
+        }
+    }
+
+    function switchPage(pageId) {
+        document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+        document.getElementById(pageId).classList.add('active');
+        window.scrollTo(0,0);
+    }
+</script>
+</body>
+</html>
