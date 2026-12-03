@@ -26,28 +26,29 @@
         .pair-row .btn { margin-top: 0; white-space: nowrap; }
         .btn-row { align-items: stretch; }
         #noGpsAlert { padding: 0 0 10px; }
-        .meter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
-        .mg-cell { background: var(--bg); border-radius: 8px; padding: 10px 12px; min-width: 0; }
-        .mg-cell strong { display: block; font-size: 14px; color: #444; margin-bottom: 4px; }
+        .meter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-bottom: 10px; }
+        .mg-cell { background: var(--bg); border-radius: 8px; padding: 4px 10px; min-width: 0; line-height: 1.2; }
+        .mg-cell strong { display: block; font-size: 13px; color: #444; margin-bottom: 1px; }
         .mg-cell span { font-size: 22px; font-weight: bold; }
-        .mg-cell span#prevReading { font-size: 32px; }
-        .mg-cell input { width: 100%; box-sizing: border-box; font-size: 32px; font-weight: bold; padding: 8px; border: 2px solid var(--primary); border-radius: 6px; }
+        .mg-cell span#prevReading { font-size: 30px; }
+        .mg-cell input { width: 100%; box-sizing: border-box; font-size: 30px; font-weight: bold; padding: 2px 8px; margin-bottom: 4px; border: 2px solid var(--primary); border-radius: 6px; }
         .neg { color: var(--danger); }
-        #routeMapBox { margin-top: 10px; border-radius: 8px; overflow: hidden; border: 1px solid #ccc; display: none; }
+        #routeMapBox { margin-top: 0; border-radius: 8px; overflow: hidden; border: 1px solid #ccc; display: none; }
         #routeMap { width: 100%; height: 300px; border: 0; display: block; }
         .btn-route { background: #6f42c1; text-decoration: none; display: flex; align-items: center; justify-content: center; }
         .step-row { display: flex; gap: 10px; }
         .step-row .btn { margin-top: 0; }
-        .btn-step { background: #5a6268; }
+        .btn-step { background: #5a6268; padding: 8px; font-size: 16px; }
         .btn-step:disabled { background: #c8ccd0; cursor: default; }
-        .seq-info { font-size: 15px; color: #444; margin-bottom: 12px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+        .seq-info { font-size: 15px; color: #444; margin-bottom: 8px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
         .seq-info > :last-child { text-align: right; }
         #areaInfo { font-size: 24px; font-weight: bold; color: #222; text-align: center; }
         .seq-info b { font-size: 22px; color: var(--primary); }
         .next-info { background: var(--bg); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 15px; color: #333; }
         .btn-nav { background: #ff9800; text-decoration: none; display: flex; align-items: center; justify-content: center; }
-        #dynamicFields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-        .dynamic-field { margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px dashed #eee; min-width: 0; overflow-wrap: anywhere; }
+        #dynamicFields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin-bottom: 6px; }
+        #dynamicFields .dynamic-field strong { font-size: 12px; }
+        .dynamic-field { margin-bottom: 4px; padding-bottom: 2px; border-bottom: 1px dashed #eee; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
         .dynamic-field.full { grid-column: 1 / -1; }
         .dynamic-field strong { color: #444; display: block; font-size: 14px; }
         .dynamic-field span { font-size: 18px; font-weight: bold; }
@@ -75,7 +76,7 @@
 <div id="detailPage" class="page">
     <div class="detail-card">
         <div class="seq-info"><button onclick="switchPage('listPage')" style="padding:8px; border-radius:5px; border:1px solid #ccc;">⬅ 返回列表</button><span id="areaInfo"></span><span id="seqInfo"></span></div>
-        <div class="step-row" style="margin-bottom:15px;">
+        <div class="step-row" style="margin-bottom:10px;">
             <button id="prevBtn" class="btn btn-step" onclick="stepRecord(-1)">◀ 上一戶</button>
             <button id="nextBtn" class="btn btn-step" onclick="stepRecord(1)">下一戶 ▶</button>
         </div>
@@ -89,8 +90,8 @@
             <div class="mg-cell"><strong>本期水量</strong><span id="curUsage">-</span></div>
         </div>
 
-        <div id="nextInfo" class="next-info" style="display:none;"></div>
         <div id="routeMapBox"><iframe id="routeMap" title="本戶到下一戶路線" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>
+        <div id="nextInfo" class="next-info" style="display:none;"></div>
         <a id="routeBtn" href="#" target="_blank" class="btn btn-route" style="display:none;">🧭 在 Google 地圖開啟此路線</a>
         
         <hr style="margin: 20px 0; border: 0; border-top: 2px solid #eee;">
