@@ -182,12 +182,14 @@
     let saveWarned = false;
     function saveProgress() {
         if(!jobId) return;
-        if(!lsSet(LS_RD + jobId, { readings, uploaded, gps, dirty }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
+        if(!lsSet(LS_RD + jobId, { readings, uploaded, gps, dirty, target: GAS_URL }) && !saveWarned) { saveWarned = true; alert('手機瀏覽器無法儲存進度（可能是無痕模式或空間不足），重新整理後輸入的指針會消失。'); }
     }
     function startJob(file, data) {
         allData = data; jobFile = file; jobId = file + '|' + data.length;
         const saved = lsGet(LS_RD + jobId) || {};
         readings = saved.readings || {}; uploaded = saved.uploaded || {}; gps = saved.gps || {}; dirty = saved.dirty || {};
+        // 上傳標記只對當時的雲端網址有效；換了試算表（網址不同）就視為都還沒上傳
+        if(saved.target !== GAS_URL) { uploaded = {}; dirty = {}; }
         lsSet(LS_JOB, { file, data, at: Date.now() });
         document.getElementById('uploadBanner').style.display = 'none';
         updateJobBar();
