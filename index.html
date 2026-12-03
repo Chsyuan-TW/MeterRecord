@@ -21,16 +21,29 @@
         .btn { display: block; width: 100%; padding: 15px; font-size: 18px; font-weight: bold; text-align: center; border: none; border-radius: 8px; margin-top: 10px; color: white; cursor: pointer; box-sizing: border-box; }
         .btn-primary { background: var(--primary); }
         .btn-success { background: var(--success); }
+        .meter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
+        .mg-cell { background: var(--bg); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+        .mg-cell strong { display: block; font-size: 14px; color: #444; margin-bottom: 4px; }
+        .mg-cell span { font-size: 22px; font-weight: bold; }
+        .mg-cell span#prevReading { font-size: 32px; }
+        .mg-cell input { width: 100%; box-sizing: border-box; font-size: 32px; font-weight: bold; padding: 8px; border: 2px solid var(--primary); border-radius: 6px; }
+        .neg { color: var(--danger); }
+        #routeMapBox { margin-top: 10px; border-radius: 8px; overflow: hidden; border: 1px solid #ccc; display: none; }
+        #routeMap { width: 100%; height: 300px; border: 0; display: block; }
         .btn-route { background: #6f42c1; text-decoration: none; display: flex; align-items: center; justify-content: center; }
         .step-row { display: flex; gap: 10px; }
         .step-row .btn { margin-top: 0; }
         .btn-step { background: #5a6268; }
         .btn-step:disabled { background: #c8ccd0; cursor: default; }
-        .seq-info { font-size: 15px; color: #444; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .seq-info { font-size: 15px; color: #444; margin-bottom: 12px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+        .seq-info > :last-child { text-align: right; }
+        #areaInfo { font-size: 24px; font-weight: bold; color: #222; text-align: center; }
         .seq-info b { font-size: 22px; color: var(--primary); }
         .next-info { background: var(--bg); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 15px; color: #333; }
         .btn-nav { background: #ff9800; text-decoration: none; display: flex; align-items: center; justify-content: center; }
-        .dynamic-field { margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px dashed #eee; }
+        #dynamicFields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+        .dynamic-field { margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px dashed #eee; min-width: 0; overflow-wrap: anywhere; }
+        .dynamic-field.full { grid-column: 1 / -1; }
         .dynamic-field strong { color: #444; display: block; font-size: 14px; }
         .dynamic-field span { font-size: 18px; font-weight: bold; }
         input[type="file"], textarea { width: 100%; padding: 10px; margin-top: 5px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
@@ -56,7 +69,7 @@
 
 <div id="detailPage" class="page">
     <div class="detail-card">
-        <div class="seq-info"><button onclick="switchPage('listPage')" style="padding:8px; border-radius:5px; border:1px solid #ccc;">⬅ 返回列表</button><span id="seqInfo"></span></div>
+        <div class="seq-info"><button onclick="switchPage('listPage')" style="padding:8px; border-radius:5px; border:1px solid #ccc;">⬅ 返回列表</button><span id="areaInfo"></span><span id="seqInfo"></span></div>
         <div class="step-row" style="margin-bottom:15px;">
             <button id="prevBtn" class="btn btn-step" onclick="stepRecord(-1)">◀ 上一戶</button>
             <button id="nextBtn" class="btn btn-step" onclick="stepRecord(1)">下一戶 ▶</button>
@@ -64,16 +77,17 @@
         
         <div id="dynamicFields"></div>
 
-        <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none;">📍 開啟 Google 地圖導航</a>
-        <div id="noGpsAlert">⚠️ 本戶無定位 GPS 資料</div>
         <div id="nextInfo" class="next-info" style="display:none;"></div>
-        <a id="routeBtn" href="#" target="_blank" class="btn btn-route" style="display:none;">🧭 Google 路線：本戶 → 下一戶</a>
+        <div id="routeMapBox"><iframe id="routeMap" title="本戶到下一戶路線" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>
+        <a id="routeBtn" href="#" target="_blank" class="btn btn-route" style="display:none;">🧭 在 Google 地圖開啟此路線</a>
         
         <hr style="margin: 20px 0; border: 0; border-top: 2px solid #eee;">
         
-        <div style="margin-bottom: 15px;">
-            <strong>📝 現場備註</strong>
-            <textarea id="noteInput" rows="3" placeholder="請輸入現場狀況..."></textarea>
+        <div class="meter-grid">
+            <div class="mg-cell"><strong>上期指針</strong><span id="prevReading">-</span></div>
+            <div class="mg-cell"><strong>上期水量</strong><span id="prevUsage">-</span></div>
+            <div class="mg-cell"><strong>本期指針</strong><input id="noteInput" type="text" inputmode="numeric" autocomplete="off" placeholder="輸入" oninput="updateUsage()"></div>
+            <div class="mg-cell"><strong>本期水量</strong><span id="curUsage">-</span></div>
         </div>
 
         <div style="margin-bottom: 15px;">
@@ -81,6 +95,9 @@
             <input type="file" accept="image/*" capture="environment" id="cameraInput" onchange="previewImage(event)">
             <img id="preview" src="#" alt="預覽圖" />
         </div>
+
+        <a id="navBtn" href="#" target="_blank" class="btn btn-nav" style="display:none; margin-bottom: 15px;">📍 開啟 Google 地圖導航</a>
+        <div id="noGpsAlert">⚠️ 本戶無定位 GPS 資料</div>
 
         <div style="margin-bottom: 15px;">
             <strong>📡 目前定位打卡</strong>
@@ -103,6 +120,31 @@
     const GAS_URL = "https://script.google.com/macros/s/AKfycbwgsMOJSugK4RIRinXrUXUuB_CUGofKHt-5YaQ2kJFOprK1h0rdOsw614SRXMujKv9uHA/exec"; 
 
     let currentIndex = -1;
+    const readings = {};   // 各戶已輸入的本期指針（依列表位置）
+    const uploaded = {};   // 已上傳成功的戶
+
+    // 選填：若有 Google Maps Embed API 金鑰可填在這裡，路線畫面會更穩定；空白則用免金鑰的嵌入方式
+    const MAPS_EMBED_KEY = "";
+
+    const PREV_KEYS = ['上期指針', '上期讀數'], USE_KEYS = ['上期水量'];
+    const pick = (item, keys) => { for(const k of keys) if(k in item && item[k] !== '') return item[k]; return ''; };
+    const isNum = v => /^-?\d+(\.\d+)?$/.test(String(v).trim());
+
+    function updateUsage() {
+        const v = document.getElementById('noteInput').value.trim();
+        const prev = pick(currentRecord, PREV_KEYS), el = document.getElementById('curUsage');
+        readings[currentIndex] = v;
+        if(v !== '' && isNum(v) && isNum(prev)) {
+            const d = Math.round((parseFloat(v) - parseFloat(prev)) * 1000) / 1000;
+            el.textContent = d;
+            el.className = d < 0 ? 'neg' : '';
+        } else { el.textContent = '-'; el.className = ''; }
+    }
+
+    function routeEmbedUrl(o, d) {
+        if(MAPS_EMBED_KEY) return `https://www.google.com/maps/embed/v1/directions?key=${encodeURIComponent(MAPS_EMBED_KEY)}&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&mode=driving`;
+        return `https://maps.google.com/maps?saddr=${encodeURIComponent(o)}&daddr=${encodeURIComponent(d)}&output=embed`;
+    }
 
     // ===== 讀取 Excel（.xlsx / .ods）抄表工作檔；舊的 JSON 檔也仍可匯入 =====
 async function unzip(buf){
@@ -210,8 +252,8 @@ async function parseXlsx(z){
     function stepRecord(d) {
         const i = currentIndex + d;
         if(i < 0 || i >= allData.length) return;
-        const dirty = document.getElementById('noteInput').value.trim() || photoBase64;
-        if(dirty && !confirm('本戶的備註或照片還沒上傳，確定要離開嗎？')) return;
+        const dirty = !uploaded[currentIndex] && (document.getElementById('noteInput').value.trim() || photoBase64);
+        if(dirty && !confirm('本戶的本期指針或照片還沒上傳，確定要離開嗎？')) return;
         openDetail(allData[i]);
     }
 
@@ -251,11 +293,23 @@ async function parseXlsx(z){
         const container = document.getElementById('dynamicFields');
         container.innerHTML = '';
         
-        // 動態產生欄位顯示
-        for(const [key, value] of Object.entries(item)) {
-            if(key === '經度' || key === '緯度') continue;
-            container.innerHTML += `<div class="dynamic-field"><strong>${key}</strong><span>${value || '-'}</span></div>`;
+        // 動態產生欄位顯示（手機左右兩欄）
+        const h = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        const keys = Object.keys(item), idKey = keys[0];
+        const cell = (k, full) => `<div class="dynamic-field${full ? ' full' : ''}">${k ? `<strong>${h(k)}</strong><span>${(item[k] === '' || item[k] === undefined) ? '-' : h(item[k])}</span>` : ''}</div>`;
+        const has = k => k in item;
+        const nameKey = has('用戶名稱') ? '用戶名稱' : '', meterKey = has('表號') ? '表號' : '';
+        let html = cell(idKey) + (has('路順') ? cell('路順') : cell(''));
+        if(nameKey || meterKey) html += (nameKey ? cell(nameKey) : cell('')) + (meterKey ? cell(meterKey) : cell(''));
+        if(has('地址')) html += cell('地址', true);
+        const shown = new Set([idKey, '路順', '用戶名稱', '表號', '地址', '工作區', '經度', '緯度', ...PREV_KEYS, ...USE_KEYS]);
+        for(const k of keys) {
+            if(shown.has(k)) continue;
+            if(item[k] === '' || item[k] === undefined) continue;
+            html += cell(k);
         }
+        container.innerHTML = html;
+        document.getElementById('areaInfo').textContent = item['工作區'] ?? '';
 
         // 導航按鈕與無定位提示處理
         const navBtn = document.getElementById('navBtn');
@@ -285,14 +339,23 @@ async function parseXlsx(z){
                 routeBtn.href = `https://www.google.com/maps/dir/?api=1${o ? '&origin=' + encodeURIComponent(o) : ''}&destination=${encodeURIComponent(d)}`;
                 routeBtn.style.display = 'flex';
             } else routeBtn.style.display = 'none';
+            if(o && d) {
+                document.getElementById('routeMap').src = routeEmbedUrl(o, d);
+                document.getElementById('routeMapBox').style.display = 'block';
+            } else document.getElementById('routeMapBox').style.display = 'none';
         } else {
             nextInfo.innerHTML = '這是最後一戶。';
             nextInfo.style.display = 'block';
             routeBtn.style.display = 'none';
+            document.getElementById('routeMapBox').style.display = 'none';
         }
 
         // 清空輸入
-        document.getElementById('noteInput').value = '';
+        document.getElementById('noteInput').value = readings[currentIndex] || '';
+        const pv = pick(item, PREV_KEYS), pu = pick(item, USE_KEYS);
+        document.getElementById('prevReading').textContent = pv === '' ? '-' : pv;
+        document.getElementById('prevUsage').textContent = pu === '' ? '-' : pu;
+        updateUsage();
         document.getElementById('cameraInput').value = '';
         document.getElementById('preview').style.display = 'none';
         photoBase64 = "";
@@ -346,7 +409,9 @@ async function parseXlsx(z){
 
         const payload = {
             waterId: waterId,
-            note: document.getElementById('noteInput').value,
+            note: document.getElementById('noteInput').value,          // 本期指針（沿用原本 note 欄位）
+            reading: document.getElementById('noteInput').value,
+            usage: document.getElementById('curUsage').textContent === '-' ? '' : document.getElementById('curUsage').textContent,
             uploadLat: currentLat,
             uploadLng: currentLng,
             photoBase64: photoBase64,
@@ -366,6 +431,7 @@ async function parseXlsx(z){
             });
             const result = await response.json();
             if(result.status === 'success') {
+                uploaded[currentIndex] = true;
                 alert('回報成功！');
                 switchPage('listPage');
             } else {
