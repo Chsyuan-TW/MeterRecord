@@ -592,7 +592,9 @@ async function parseXlsx(z){
                     uploadLng: g ? g.lng : '',
                     photoBase64: await getPhoto(w),
                     uploadId: `${jobFile}|${w}|${v}`, // 舊版雲端程式用來擋重複
-                    uploadKey: `${jobFile}|${w}`      // 新版：同一戶只留一列，改過就更新那一列
+                    uploadKey: `${jobFile}|${w}`,     // 新版：同一戶只留一列，改過就更新那一列
+                    area: it['工作區'] ?? '',
+                    seq: (it['路順'] !== undefined && it['路順'] !== '') ? it['路順'] : allData.indexOf(it) + 1
                 });
                 if(!r.ok) { failMsg = `第 ${i + 1} 筆（水號 ${w}）失敗：${r.msg}`; break; }
                 uploaded[w] = { v, t: Date.now() };
